@@ -10,6 +10,7 @@ body{margin:0;padding:16px;background:#101418;color:#eef2f5;font-family:system-u
 main{max-width:480px;margin:auto}
 h1{font-size:20px;margin:0 0 12px}
 button{width:100%;padding:14px;font-size:17px;border:0;border-radius:10px;background:#2f7df6;color:#fff}
+#btn{margin-top:4px}
 #status{margin:10px 0;color:#9aa8b5;font-size:14px}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px}
 .card{background:#1b232b;border-radius:12px;padding:12px}
@@ -22,7 +23,6 @@ button{width:100%;padding:14px;font-size:17px;border:0;border-radius:10px;backgr
 #cells{white-space:pre-line}
 </style></head><body><main>
 <h1>My Battery</h1>
-<button id="btn">Connect to battery</button>
 <div id="status">Not connected</div>
 <div id="offline" class="label"></div>
 <div id="data" class="stale">
@@ -46,6 +46,7 @@ button{width:100%;padding:14px;font-size:17px;border:0;border-radius:10px;backgr
 <div class="card wide"><div class="label">Cell voltages</div><div id="cells">–</div></div>
 <div class="card wide"><div class="label">Battery status</div><div id="info">–</div></div>
 </div></div>
+<button id="btn">Connect to battery</button>
 </main>
 <script>
 const SERVICE='00002760-08c2-11e1-9073-0e8ac72e1001';
@@ -153,23 +154,58 @@ function show(m){
   $('info').textContent='Health '+m.soh+'% · '+m.cycles+' cycles · Charging '+(m.chargeOn?'on':'off')+' · Discharging '+(m.dischargeOn?'on':'off')+(m.problem?' · ⚠ BMS is reporting a warning, check the official app':'');
 }
 
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const saved=()=>{try{return localStorage.getItem('battery')}catch(e){return null}};
+// Waits until the phone hears the battery; Chrome often needs this before it can reconnect.
+async function hear(dev){
+  if(!dev.watchAdvertisements)return;
+  const stop=new AbortController();
+  try{
+    const heard=new Promise(ok=>dev.addEventListener('advertisementreceived',ok,{once:true}));
+    await dev.watchAdvertisements({signal:stop.signal});
+    await Promise.race([heard,sleep(8000)]);
+  }catch(e){}
+  stop.abort();
+}
+async function open(id){
+  const server=await device.gatt.connect();
+  const service=await server.getPrimaryService(SERVICE);
+  tx=await service.getCharacteristic(TX);
+  const rx=await service.getCharacteristic(RX);
+  rx.oncharacteristicvaluechanged=e=>onData(new Uint8Array(e.target.value.buffer));
+  await rx.startNotifications();
+  if(id!==session)return;
+  try{localStorage.setItem('battery',device.id)}catch(e){}
+  try{await navigator.wakeLock.request('screen')}catch(e){}
+  poll(id);
+}
+// Connects to a known battery and keeps trying until it works or another one is chosen.
+async function start(dev){
+  if(device&&device!==dev){device.ongattserverdisconnected=null;if(device.gatt.connected)device.gatt.disconnect()}
+  device=dev;const id=++session;history=[];
+  dev.ongattserverdisconnected=()=>{if(id===session){$('data').classList.add('stale');start(dev)}};
+  while(id===session){
+    $('status').textContent='Looking for your battery…';
+    try{await hear(dev);if(id!==session)return;await open(id);return}
+    catch(e){if(id!==session)return;$('status').textContent='Battery not found yet. Retrying…';await sleep(3000)}
+  }
+}
 async function connect(){
   try{
     if(!navigator.bluetooth)throw new Error('Open this page in Chrome on your Android phone');
-    device=await navigator.bluetooth.requestDevice({filters:[{namePrefix:'CDZG'},{namePrefix:'MEY-'}],optionalServices:[SERVICE]});
-    const id=++session;history=[];
-    $('status').textContent='Connecting…';
-    device.ongattserverdisconnected=()=>{if(id===session){$('status').textContent='Disconnected. Tap Connect to reconnect.';$('data').classList.add('stale')}};
-    const server=await device.gatt.connect();
-    const service=await server.getPrimaryService(SERVICE);
-    tx=await service.getCharacteristic(TX);
-    const rx=await service.getCharacteristic(RX);
-    rx.oncharacteristicvaluechanged=e=>onData(new Uint8Array(e.target.value.buffer));
-    await rx.startNotifications();
-    try{await navigator.wakeLock.request('screen')}catch(e){}
-    poll(id);
+    start(await navigator.bluetooth.requestDevice({filters:[{namePrefix:'CDZG'},{namePrefix:'MEY-'}],optionalServices:[SERVICE]}));
   }catch(e){$('status').textContent=e.message}
 }
+async function autoConnect(){
+  const last=saved();
+  if(!navigator.bluetooth)return;
+  if(!navigator.bluetooth.getDevices){$('status').textContent='Auto-reconnect is off in Chrome. Tap Connect at the bottom.';return}
+  try{
+    const dev=(await navigator.bluetooth.getDevices()).find(d=>d.id===last);
+    if(dev&&!session)start(dev);
+  }catch(e){}
+}
 $('btn').onclick=connect;
+autoConnect();
 if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js').catch(()=>{});navigator.serviceWorker.ready.then(()=>$('offline').textContent='✓ Saved for offline use')}
 </script></body></html>
