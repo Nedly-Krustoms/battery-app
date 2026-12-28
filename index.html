@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#101418">
+<title>My Battery</title>
+<link rel="manifest" href="manifest.json">
+<style>
+body{margin:0;padding:16px;background:#101418;color:#eef2f5;font-family:system-ui,sans-serif}
+main{max-width:480px;margin:auto}
+h1{font-size:20px;margin:0 0 12px}
+button{width:100%;padding:14px;font-size:17px;border:0;border-radius:10px;background:#2f7df6;color:#fff}
+#status{margin:10px 0;color:#9aa8b5;font-size:14px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px}
+.card{background:#1b232b;border-radius:12px;padding:12px}
+.wide{grid-column:1/-1}
+.label{color:#9aa8b5;font-size:13px}
+.value{font-size:26px;font-weight:600;margin-top:4px}
+.big{font-size:52px}
+.stale{opacity:.4}
+#offline{margin-bottom:10px}
+#cells{white-space:pre-line}
+</style></head><body><main>
+<h1>My Battery</h1>
+<button id="btn">Connect to battery</button>
+<div id="status">Not connected</div>
+<div id="offline" class="label"></div>
+<div id="data" class="stale">
+<div class="grid">
+<div class="card wide"><div class="label">Charge level</div><div class="value big" id="soc">–</div><div class="label" id="ah"></div></div>
+<div class="card wide"><div class="label">Estimated time until empty</div><div class="value" id="eta">–</div><div class="label">Based on the average draw over the last minute</div></div>
+<div class="card wide"><div class="label">Power flow</div>
+<svg id="dial" viewBox="0 0 220 180" style="width:100%" role="img" aria-label="Power flow dial">
+<path d="M33.1 154.4 A89 89 0 1 1 186.9 154.4" fill="none" stroke="#2c3844" stroke-width="14" stroke-linecap="round"/>
+<path id="arc" fill="none" stroke-width="14"/>
+<line x1="110" y1="12" x2="110" y2="30" stroke="#9aa8b5" stroke-width="2"/>
+<line id="needle" x1="110" y1="9" x2="110" y2="33" stroke="#fff" stroke-width="5" stroke-linecap="round"/>
+<text id="watts" x="110" y="118" text-anchor="middle" fill="#eef2f5" font-size="34" font-weight="600">–</text>
+<text id="flowA" x="110" y="140" text-anchor="middle" fill="#9aa8b5" font-size="13">–</text>
+<text id="dir" x="110" y="86" text-anchor="middle" fill="#9aa8b5" font-size="12"></text>
+<text id="lo" x="32" y="177" text-anchor="middle" fill="#9aa8b5" font-size="11">◀ out 75 A</text>
+<text id="hi" x="188" y="177" text-anchor="middle" fill="#9aa8b5" font-size="11">in 30 A ▶</text>
+</svg></div>
+<div class="card wide"><div class="label">Voltage</div><div class="value" id="volt">–</div></div>
+<div class="card wide"><div class="label">Temperature</div><div id="temps">–</div></div>
+<div class="card wide"><div class="label">Cell voltages</div><div id="cells">–</div></div>
+<div class="card wide"><div class="label">Battery status</div><div id="info">–</div></div>
+</div></div>
+</main>
+<script>
+const SERVICE='00002760-08c2-11e1-9073-0e8ac72e1001';
+const TX='00002760-08c2-11e1-9073-0e8ac72e0001';
+const RX='00002760-08c2-11e1-9073-0e8ac72e0002';
+let device,tx,buf=[],waiting=null,session=0,history=[];
+const $=id=>document.getElementById(id);
+
+function crc(b){let c=0xFFFF;for(const x of b){c^=x;for(let i=0;i<8;i++)c=c&1?(c>>1)^0xA001:c>>1}return c}
+// Read-only: function code 0x03 is the only command this app ever builds.
+function readCmd(addr,count){const b=[1,3,addr>>8,addr&255,count>>8,count&255];const c=crc(b);return new Uint8Array([...b,c&255,c>>8])}
+const u16=(f,i)=>(f[i]<<8)|f[i+1];
+const s16=(f,i)=>u16(f,i)<<16>>16;
+
+function onData(bytes){
+  if(!waiting)return;
+  buf.push(...bytes);
+  while(buf.length>1&&!(buf[0]===1&&buf[1]===3))buf.shift();
+  if(buf.length<3||buf.length<buf[2]+5)return;
+  const f=buf.slice(0,buf[2]+5);buf=[];
+  const n=f.length;
+  if(crc(f.slice(0,n-2))!==(f[n-2]|f[n-1]<<8)||f[2]!==waiting.count*2)return;
+  waiting.done(f);
+}
+function read(addr,count){
+  return new Promise((ok,fail)=>{
+    buf=[];
+    const t=setTimeout(()=>{waiting=null;fail(new Error('Battery did not answer'))},3000);
+    waiting={count,done:f=>{clearTimeout(t);waiting=null;ok(f)}};
+    tx.writeValueWithoutResponse(readCmd(addr,count)).catch(e=>{clearTimeout(t);waiting=null;fail(e)});
+  });
+}
+
+function parseMain(f){
+  return {amps:s16(f,3)/100,volts:u16(f,5)/100,soc:u16(f,7),soh:u16(f,9),ah:u16(f,11)/100,cycles:u16(f,17),
+    chargeOn:!!(f[25]&4),dischargeOn:!!(f[25]&8),
+    problem:[[21,0xFF],[22,0x3F],[23,0xFF],[24,0x7F],[26,0x7F]].some(([i,m])=>f[i]&m)};
+}
+function hoursLeft(ah,samples){
+  const avg=samples.reduce((s,x)=>s+x.amps,0)/samples.length;
+  return avg<-0.2?ah/-avg:null;
+}
+const fmtTime=h=>{const m=Math.round(h*60),d=Math.floor(m/1440);return (d?d+' d ':'')+Math.floor(m%1440/60)+' h '+m%60+' min'};
+const temp=c=>(c*9/5+32).toFixed(0)+' °F';
+
+async function poll(id){
+  while(id===session&&device.gatt.connected){
+    try{
+      const m=parseMain(await read(0x00,13));
+      const now=Date.now();
+      // Start the average again when the battery switches between charging and discharging.
+      if(history.length&&(history[history.length-1].amps<0)!==(m.amps<0))history=[];
+      history.push({t:now,amps:m.amps});
+      history=history.filter(x=>now-x.t<=60000);
+      show(m);
+      const mos=s16(await read(0x39,1),3)/10;
+      const t=await read(0x2E,11);
+      const sensors=[];for(let i=0;i<Math.min(u16(t,3),10);i++)sensors.push(s16(t,5+i*2)/10);
+      $('temps').textContent=sensors.map((c,i)=>'Sensor '+(i+1)+': '+temp(c)).concat('BMS switch: '+temp(mos)).join(' · ');
+      try{
+        const c=await read(0x53,16);
+        const v=[];for(let i=0;i<16;i++){const x=u16(c,3+i*2)/1000;if(x>1.5&&x<4.5)v.push(x)}
+        $('cells').textContent=v.length?v.map((x,i)=>'Cell '+(i+1)+': '+x.toFixed(3)+' V').join('\n'):'Not reported by this battery';
+      }catch(e){$('cells').textContent='Not reported by this battery'}
+      $('data').classList.remove('stale');
+      $('status').textContent='Connected · updated '+new Date().toLocaleTimeString();
+    }catch(e){
+      if(id!==session)return;
+      $('data').classList.add('stale');
+      $('status').textContent=e.message+'. Retrying…';
+    }
+    await new Promise(r=>setTimeout(r,2000));
+  }
+}
+// Straight up is no flow; left is discharging, right is charging.
+function drawDial(amps,volts){
+  const size=Math.abs(amps);
+  const max=amps<0?75:30; // full scale: 75 A out, 30 A in
+  const deg=Math.max(-1,Math.min(1,amps/max))*120;
+  const at=(r,d)=>[110+r*Math.sin(d*Math.PI/180),110-r*Math.cos(d*Math.PI/180)].map(n=>n.toFixed(1));
+  const color=amps<0?'#ff9f43':'#35c46a';
+  $('arc').setAttribute('d','M'+at(89,0)+' A89 89 0 0 '+(deg>0?1:0)+' '+at(89,deg));
+  $('arc').setAttribute('stroke',color);
+  $('needle').setAttribute('transform','rotate('+deg.toFixed(1)+' 110 110)');
+  $('watts').textContent=Math.round(size*volts)+' W';
+  $('flowA').textContent=size.toFixed(2)+' A';
+  $('dir').textContent=amps<-0.005?'DISCHARGING':amps>0.005?'CHARGING':'NO FLOW';
+  $('dir').setAttribute('fill',size>0.005?color:'#9aa8b5');
+  $('lo').textContent='◀ out 75 A';
+  $('hi').textContent='in 30 A ▶';
+}
+function show(m){
+  $('soc').textContent=m.soc+'%';
+  $('ah').textContent=m.ah.toFixed(1)+' Ah remaining';
+  const h=hoursLeft(m.ah,history);
+  $('eta').textContent=h===null?(m.amps>0.2?'Charging':'No significant draw'):fmtTime(h);
+  $('volt').textContent=m.volts.toFixed(2)+' V';
+  drawDial(m.amps,m.volts);
+  $('info').textContent='Health '+m.soh+'% · '+m.cycles+' cycles · Charging '+(m.chargeOn?'on':'off')+' · Discharging '+(m.dischargeOn?'on':'off')+(m.problem?' · ⚠ BMS is reporting a warning, check the official app':'');
+}
+
+async function connect(){
+  try{
+    if(!navigator.bluetooth)throw new Error('Open this page in Chrome on your Android phone');
+    device=await navigator.bluetooth.requestDevice({filters:[{namePrefix:'CDZG'},{namePrefix:'MEY-'}],optionalServices:[SERVICE]});
+    const id=++session;history=[];
+    $('status').textContent='Connecting…';
+    device.ongattserverdisconnected=()=>{if(id===session){$('status').textContent='Disconnected. Tap Connect to reconnect.';$('data').classList.add('stale')}};
+    const server=await device.gatt.connect();
+    const service=await server.getPrimaryService(SERVICE);
+    tx=await service.getCharacteristic(TX);
+    const rx=await service.getCharacteristic(RX);
+    rx.oncharacteristicvaluechanged=e=>onData(new Uint8Array(e.target.value.buffer));
+    await rx.startNotifications();
+    try{await navigator.wakeLock.request('screen')}catch(e){}
+    poll(id);
+  }catch(e){$('status').textContent=e.message}
+}
+$('btn').onclick=connect;
+if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js').catch(()=>{});navigator.serviceWorker.ready.then(()=>$('offline').textContent='✓ Saved for offline use')}
+</script></body></html>
