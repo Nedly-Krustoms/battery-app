@@ -11,6 +11,7 @@ main{max-width:480px;margin:auto}
 h1{font-size:20px;margin:0 0 12px}
 button{width:100%;padding:14px;font-size:17px;border:0;border-radius:10px;background:#2f7df6;color:#fff}
 #btn{margin-top:4px}
+#solarBtn{margin-top:10px;padding:10px;font-size:15px;background:#2c3844}
 #status{margin:10px 0;color:#9aa8b5;font-size:14px}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px}
 .card{background:#1b232b;border-radius:12px;padding:12px}
@@ -18,7 +19,7 @@ button{width:100%;padding:14px;font-size:17px;border:0;border-radius:10px;backgr
 .label{color:#9aa8b5;font-size:13px}
 .value{font-size:26px;font-weight:600;margin-top:4px}
 .big{font-size:52px}
-.stale{opacity:.4}
+.stale .card:not(#solar){opacity:.4}
 #offline{margin-bottom:10px}
 </style></head><body><main>
 <h1>My Battery</h1>
@@ -48,6 +49,7 @@ button{width:100%;padding:14px;font-size:17px;border:0;border-radius:10px;backgr
 <text id="lo" x="32" y="177" text-anchor="middle" fill="#9aa8b5" font-size="11">◀ out 75 A</text>
 <text id="hi" x="188" y="177" text-anchor="middle" fill="#9aa8b5" font-size="11">in 30 A ▶</text>
 </svg></div>
+<div class="card wide" id="solar"><div class="label">Solar charging, last 5 days</div><svg id="solarChart" viewBox="0 0 300 150" style="width:100%"></svg><div class="label" id="solarNote">Not connected to the solar controller yet</div><button id="solarBtn">Connect to solar controller</button></div>
 <div class="card wide"><div class="label">Voltage</div><div class="value" id="volt">–</div></div>
 <div class="card wide"><div class="label">Temperature</div><div id="temps">–</div></div>
 <div class="card wide"><div class="label">Battery status</div><div id="info">–</div></div>
@@ -230,5 +232,166 @@ async function autoConnect(){
 }
 $('btn').onclick=connect;
 autoConnect();
+// ---- Solar history (Victron SmartSolar) ----
+// Read-only: lists devices, subscribes and reads values. It never sends a "set value" request.
+const solar=(()=>{
+const SERVICES=['306b0001-b081-4037-83dc-e59fcc3cdfd0','306b0001-b081-4037-83dc-e59fcc3cdfd1'];
+const LIST_DEVICES=1,SUBSCRIBE=3,GET_VALUES=5;       // requests
+const DEVICE_LIST=2,VALUE=8,VALUE_ERROR=9;           // replies
+const TODAY=0x1050;                                  // 0x1051 is yesterday, and so on
+const hex=b=>[...b].map(x=>x.toString(16).padStart(2,'0')).join('');
+const log=()=>{};
+let chars={},rx=[],messages=[],att=20;
+
+// Decodes the CBOR format the controller replies in.
+function cbor(buf){
+  let p=0;
+  function item(){
+    if(p>=buf.length)throw new Error('short reply');
+    const b=buf[p++],major=b>>5,info=b&31;
+    if(major===7){
+      if(info===24)p+=1;else if(info===25)p+=2;else if(info===26)p+=4;else if(info===27)p+=8;
+      return info===21?true:info===20?false:null;
+    }
+    if(info===31){const list=[];while(p<buf.length&&buf[p]!==255)list.push(item());p++;return list}
+    let n=info;
+    if(info>=24){n=0;for(let i=0;i<(1<<(info-24));i++)n=n*256+buf[p++]}
+    if(major===0)return n;
+    if(major===1)return -1-n;
+    if(major===2||major===3){const s=buf.slice(p,p+n);p+=n;return s}
+    if(major===4){const a=[];for(let i=0;i<n;i++)a.push(item());return a}
+    if(major===5){for(let i=0;i<n*2;i++)item();return {}}
+    return item();
+  }
+  const out=[];while(p<buf.length)out.push(item());return out;
+}
+const num=n=>n<24?[n]:n<256?[24,n]:[25,n>>8,n&255];
+
+function onChunk(chunk){
+  log('< '+hex(chunk));
+  try{
+    const items=cbor(chunk);
+    for(let i=0;i<items.length;){
+      const n=items[i]===DEVICE_LIST?1:items[i]===13?2:3;
+      messages.push(items.slice(i,i+1+n));i+=1+n;
+    }
+  }catch(e){log('Could not decode: '+e.message)}
+}
+const bytes=v=>new Uint8Array(v.buffer.slice(v.byteOffset,v.byteOffset+v.byteLength));
+async function write(c,data){
+  const b=new Uint8Array(data);
+  if(c.properties.writeWithoutResponse)await c.writeValueWithoutResponse(b);
+  else await c.writeValueWithResponse(b);
+}
+async function send(payload){
+  log('> '+hex(payload));
+  for(let i=0;i<payload.length;i+=att){
+    const last=i+att>=payload.length;
+    await write(last?chars.last:chars.data,payload.slice(i,i+att));
+  }
+}
+async function waitFor(find,ms){
+  const end=Date.now()+ms;
+  while(Date.now()<end){const m=messages.find(find);if(m)return m;await sleep(50)}
+  return null;
+}
+async function readRegister(id,reg){
+  await send([GET_VALUES,...num(id),0x81,...num(reg)]);
+  const m=await waitFor(m=>(m[0]===VALUE||m[0]===VALUE_ERROR)&&m[1]===id&&m[2]===reg,4000);
+  return m&&m[0]===VALUE?m[3]:null;
+}
+
+async function fetchDays(device){
+  rx=[];messages=[];
+  try{
+    const server=await device.gatt.connect();
+    let service;
+    for(const u of SERVICES){try{service=await server.getPrimaryService(u);break}catch(e){log('service '+u.slice(-4)+': '+e.name)}}
+    if(!service)throw new Error('Controller history service not found');
+    const uuid=n=>(parseInt(service.uuid.slice(0,8),16)+n).toString(16).padStart(8,'0')+service.uuid.slice(8);
+    chars={ctrl:await service.getCharacteristic(uuid(1)),last:await service.getCharacteristic(uuid(2)),data:await service.getCharacteristic(uuid(3))};
+    chars.ctrl.oncharacteristicvaluechanged=e=>log('< ctrl '+hex(bytes(e.target.value)));
+    chars.data.oncharacteristicvaluechanged=e=>rx.push(...bytes(e.target.value));
+    chars.last.oncharacteristicvaluechanged=e=>{rx.push(...bytes(e.target.value));const c=new Uint8Array(rx);rx=[];onChunk(c)};
+    for(const c of [chars.ctrl,chars.last,chars.data])await c.startNotifications();
+    const info=bytes(await chars.ctrl.readValue());
+    log('ctrl info '+hex(info));
+    att=info.length>=7?Math.max(20,info[5]|info[6]<<8):20;
+    await write(chars.ctrl,[0xFA,0x80,0xFF]);        // hello
+    await write(chars.ctrl,[0xF9,0x80]);             // allow the controller to send replies
+    await send([LIST_DEVICES]);
+    const list=await waitFor(m=>m[0]===DEVICE_LIST,4000);
+    let ids=[];
+    if(list&&Array.isArray(list[1])){
+      const pairs=[];
+      for(let i=0;i+1<list[1].length;i+=2)pairs.push([list[1][i],list[1][i+1]]);
+      ids=pairs.sort((a,b)=>(b[1]===1)-(a[1]===1)).map(x=>x[0]);
+    }
+    if(!ids.length)ids=[3,0];
+    for(const id of ids){
+      await send([SUBSCRIBE,...num(id)]);
+      const today=await readRegister(id,TODAY);
+      if(!today)continue;
+      const days=[today];
+      for(let d=1;d<5;d++)days.push(await readRegister(id,TODAY+d));
+      return days.map(decode);
+    }
+    throw new Error('The controller did not send its history');
+  }finally{if(device.gatt.connected)device.gatt.disconnect()}
+}
+// Daily record: yield is bytes 1-4 (units of 10 Wh), peak power is bytes 24-27 (W).
+function decode(raw){
+  if(!raw||raw.length<34||raw[0]===255)return null;
+  const v=new DataView(raw.buffer,raw.byteOffset,raw.byteLength);
+  const y=v.getUint32(1,true),p=v.getUint32(24,true);
+  return {wh:y===0xFFFFFFFF?0:y*10,peak:p===0xFFFFFFFF?0:p};
+}
+function draw(days,when){
+  const max=Math.max(100,...days.map(d=>d?d.wh:0)),names=['Today','Yesterday','2 days ago','3 days ago','4 days ago'];
+  let s='';
+  for(let i=0;i<5;i++){
+    const d=days[4-i],x=6+i*60,h=d?d.wh/max*105:0;
+    s+='<rect x="'+x+'" y="'+(130-h)+'" width="48" height="'+h+'" rx="3" fill="#35c46a"/>'+
+      '<text x="'+(x+24)+'" y="'+(124-h)+'" text-anchor="middle" fill="#eef2f5" font-size="11">'+(d?d.wh+' Wh':'–')+'</text>'+
+      '<text x="'+(x+24)+'" y="145" text-anchor="middle" fill="#9aa8b5" font-size="10">'+names[4-i]+'</text>';
+  }
+  $('solarChart').innerHTML=s+'<line x1="0" y1="130" x2="300" y2="130" stroke="#2c3844"/>';
+  const t=new Date(when),old=t.toDateString()!==new Date().toDateString();
+  $('solarChart').style.opacity=old?.4:1;
+  $('solarNote').textContent='Total '+days.reduce((a,d)=>a+(d?d.wh:0),0)+' Wh · read '+(old?t.toLocaleDateString()+' ':'')+t.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
+}
+const load=k=>{try{return localStorage.getItem(k)}catch(e){return null}};
+const save=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+let known=null,busy=false;
+async function update(dev){
+  if(busy)return;
+  busy=true;$('solarNote').textContent='Reading solar history…';
+  try{
+    await hear(dev);
+    const days=await fetchDays(dev),when=Date.now();
+    known=dev;save('solar',dev.id);save('solarDays',JSON.stringify({days,when}));
+    draw(days,when);$('solarBtn').textContent='Refresh solar history';
+  }catch(e){known=null;$('solarNote').textContent='Could not read the solar controller. Close VictronConnect, get closer and tap the button.'}
+  busy=false;
+}
+async function tap(){
+  if(busy)return;
+  try{update(known||await navigator.bluetooth.requestDevice({filters:[{namePrefix:'SmartSolar'}],optionalServices:SERVICES}))}
+  catch(e){$('solarNote').textContent=navigator.bluetooth?'No solar controller chosen.':'Open this page in Chrome on your Android phone'}
+}
+// On opening: show the last saved graph, then refresh it once the battery is connected (or after 15 seconds).
+async function auto(){
+  try{const c=JSON.parse(load('solarDays'));if(c)draw(c.days,c.when)}catch(e){}
+  if(!load('solar')||!navigator.bluetooth||!navigator.bluetooth.getDevices)return;
+  try{
+    const dev=(await navigator.bluetooth.getDevices()).find(d=>d.id===load('solar'));
+    for(let i=0;i<30&&!(device&&device.gatt.connected);i++)await sleep(500);
+    if(dev)update(dev);
+  }catch(e){}
+}
+return {tap,auto};
+})();
+$('solarBtn').onclick=solar.tap;
+solar.auto();
 if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js').catch(()=>{});navigator.serviceWorker.ready.then(()=>$('offline').textContent='✓ Saved for offline use')}
 </script></body></html>
