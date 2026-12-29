@@ -33,6 +33,14 @@ button{width:100%;padding:14px;font-size:17px;border:0;border-radius:10px;backgr
 <path d="M33.1 154.4 A89 89 0 1 1 186.9 154.4" fill="none" stroke="#2c3844" stroke-width="14" stroke-linecap="round"/>
 <path id="arc" fill="none" stroke-width="14"/>
 <line x1="110" y1="12" x2="110" y2="30" stroke="#9aa8b5" stroke-width="2"/>
+<line x1="67.8" y1="39.7" x2="70.4" y2="44.0" stroke="#9aa8b5" stroke-width="1.5"/><text x="75.0" y="54.7" text-anchor="middle" fill="#9aa8b5" font-size="9">5</text>
+<line x1="43.9" y1="61.4" x2="48.0" y2="64.4" stroke="#9aa8b5" stroke-width="1.5"/><text x="55.2" y="72.7" text-anchor="middle" fill="#9aa8b5" font-size="9">15</text>
+<line x1="30.5" y1="90.0" x2="35.3" y2="91.2" stroke="#9aa8b5" stroke-width="1.5"/><text x="44.1" y="96.4" text-anchor="middle" fill="#9aa8b5" font-size="9">30</text>
+<line x1="28.8" y1="121.4" x2="33.7" y2="120.7" stroke="#9aa8b5" stroke-width="1.5"/><text x="42.7" y="122.4" text-anchor="middle" fill="#9aa8b5" font-size="9">50</text>
+<line x1="152.2" y1="39.7" x2="149.6" y2="44.0" stroke="#9aa8b5" stroke-width="1.5"/><text x="145.0" y="54.7" text-anchor="middle" fill="#9aa8b5" font-size="9">2</text>
+<line x1="176.1" y1="61.4" x2="172.0" y2="64.4" stroke="#9aa8b5" stroke-width="1.5"/><text x="164.8" y="72.7" text-anchor="middle" fill="#9aa8b5" font-size="9">6</text>
+<line x1="189.5" y1="90.0" x2="184.7" y2="91.2" stroke="#9aa8b5" stroke-width="1.5"/><text x="175.9" y="96.4" text-anchor="middle" fill="#9aa8b5" font-size="9">12</text>
+<line x1="191.2" y1="121.4" x2="186.3" y2="120.7" stroke="#9aa8b5" stroke-width="1.5"/><text x="177.3" y="122.4" text-anchor="middle" fill="#9aa8b5" font-size="9">20</text>
 <line id="needle" x1="110" y1="9" x2="110" y2="33" stroke="#fff" stroke-width="5" stroke-linecap="round"/>
 <text id="watts" x="110" y="118" text-anchor="middle" fill="#eef2f5" font-size="34" font-weight="600">–</text>
 <text id="flowA" x="110" y="140" text-anchor="middle" fill="#9aa8b5" font-size="13">–</text>
@@ -142,7 +150,9 @@ async function poll(id){
 function drawDial(amps,volts){
   const size=Math.abs(amps);
   const max=amps<0?75:30; // full scale: 75 A out, 30 A in
-  const deg=Math.max(-1,Math.min(1,amps/max))*120;
+  // Both sides are stretched at the low end (square-root scale).
+  const part=Math.min(1,size/max);
+  const deg=(amps<0?-1:1)*Math.sqrt(part)*120;
   const at=(r,d)=>[110+r*Math.sin(d*Math.PI/180),110-r*Math.cos(d*Math.PI/180)].map(n=>n.toFixed(1));
   const color=amps<0?'#ff9f43':'#35c46a';
   $('arc').setAttribute('d','M'+at(89,0)+' A89 89 0 0 '+(deg>0?1:0)+' '+at(89,deg));
