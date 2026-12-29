@@ -363,11 +363,11 @@ function draw(days,when){
 const load=k=>{try{return localStorage.getItem(k)}catch(e){return null}};
 const save=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
 let known=null,busy=false,remembered=null,lastTry=0;
-const EVERY=10*60*1000;
+const EVERY=30*1000;
 async function update(dev,timed){
   if(busy)return;
   const before=$('solarNote').textContent;
-  busy=true;lastTry=Date.now();$('solarNote').textContent='Reading solar history…';
+  busy=true;lastTry=Date.now();if(!timed)$('solarNote').textContent='Reading solar history…';
   try{
     await hear(dev);
     const days=await fetchDays(dev),when=Date.now();
@@ -395,8 +395,8 @@ async function auto(){
     if(dev){remembered=dev;update(dev)}
   }catch(e){}
 }
-// While the app is on screen, read the history again every 10 minutes.
-setInterval(()=>{if(remembered&&!document.hidden&&Date.now()-lastTry>=EVERY)update(remembered,true)},30000);
+// While the app is on screen, read the history again every 30 seconds.
+setInterval(()=>{if(remembered&&!document.hidden&&Date.now()-lastTry>=EVERY)update(remembered,true)},2000);
 return {tap,auto};
 })();
 $('solarBtn').onclick=solar.tap;
