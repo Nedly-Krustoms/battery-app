@@ -2,59 +2,67 @@
 <html lang="en"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#101418">
+<meta name="theme-color" content="#05171f">
 <title>My Battery</title>
 <link rel="manifest" href="manifest.json">
 <style>
-body{margin:0;padding:16px;background:#101418;color:#eef2f5;font-family:system-ui,sans-serif}
-main{max-width:480px;margin:auto}
-h1{font-size:20px;margin:0 0 12px}
-button{width:100%;padding:14px;font-size:17px;border:0;border-radius:10px;background:#2f7df6;color:#fff}
-#btn{margin-top:4px}
-#solarBtn{margin-top:10px;padding:10px;font-size:15px;background:#2c3844}
-#status{margin:10px 0;color:#9aa8b5;font-size:14px}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px}
-.card{background:#1b232b;border-radius:12px;padding:12px}
-.wide{grid-column:1/-1}
-.label{color:#9aa8b5;font-size:13px}
-.value{font-size:26px;font-weight:600;margin-top:4px}
-.big{font-size:52px}
-.stale .card:not(#solar){opacity:.4}
-#offline{margin-bottom:10px}
+@font-face{font-family:Oxanium;src:url(oxanium.ttf);font-weight:200 800;font-display:swap}
+:root{--bg:#05171f;--ink:#e4f6fa;--dim:#82a3ad;--line:#17343f;--out:#ff8f4a;--in:#45e6c0;--sun:#ffd257;--flow:#82a3ad}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 14px/1.3 Oxanium,system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:440px;margin:auto;padding:10px 14px 14px}
+header{display:flex;justify-content:space-between;align-items:baseline;gap:16px}
+h1{font-size:16px;font-weight:600;margin:0;white-space:nowrap}
+#status{color:var(--dim);font-size:13px;text-align:right}
+#offline{color:var(--dim);font-size:12px;text-align:right}
+@media (display-mode:standalone){#offline{display:none}}
+#dial{display:block;width:100%;margin-top:2px}
+#dial text{font-family:inherit;text-anchor:middle;fill:var(--dim)}
+#arcOut,#arcIn{stroke-dasharray:0 300;transition:stroke-dasharray .6s}
+#needle{transform-origin:200px 188px;transition:transform .6s}
+.pair{display:flex;justify-content:space-between;align-items:flex-end;padding:2px 0 12px}
+.pair>div:last-child{text-align:right}
+.name{color:var(--dim);font-size:12px}
+.read{font-size:27px;font-weight:500;line-height:1.1}
+#solar{border-top:1px solid var(--line);padding:10px 0 8px}
+#solarNote{color:var(--sun);font-size:13px}
+#solarChart{display:block;width:100%;margin-top:4px}
+#facts{display:grid;grid-template-columns:repeat(6,auto);justify-content:space-between;border-top:1px solid var(--line);padding:10px 0}
+#facts b{display:block;font-weight:500;font-size:15px}
+#warn{color:var(--out);padding-bottom:10px}
+#warn:empty{display:none}
+.stale .live{opacity:.35}
+.buttons{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+button{font:500 14px/1.2 Oxanium,system-ui,sans-serif;min-height:46px;padding:6px 8px;border:1px solid #2b5665;border-radius:4px;background:#0b2733;color:var(--ink)}
+button:active{background:#17404f}
+button:focus-visible{outline:2px solid var(--in);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){#arcOut,#arcIn,#needle{transition:none}}
 </style></head><body><main>
-<h1>My Battery</h1>
-<div id="status">Not connected</div>
-<div id="offline" class="label"></div>
+<header><h1>My Battery</h1><div><div id="status">Not connected</div><div id="offline"></div></div></header>
 <div id="data" class="stale">
-<div class="grid">
-<div class="card wide"><div class="label">Charge level</div><div class="value big" id="soc">–</div><div class="label" id="ah"></div></div>
-<div class="card wide"><div class="label">Estimated time until empty</div><div class="value" id="eta">–</div><div class="label">Based on your average draw over the last 10 minutes</div></div>
-<div class="card wide"><div class="label">Power flow</div>
-<svg id="dial" viewBox="0 0 220 180" style="width:100%" role="img" aria-label="Power flow dial">
-<path d="M33.1 154.4 A89 89 0 1 1 186.9 154.4" fill="none" stroke="#2c3844" stroke-width="14" stroke-linecap="round"/>
-<path id="arc" fill="none" stroke-width="14"/>
-<line x1="110" y1="12" x2="110" y2="30" stroke="#9aa8b5" stroke-width="2"/>
-<line x1="67.8" y1="39.7" x2="70.4" y2="44.0" stroke="#9aa8b5" stroke-width="1.5"/><text x="75.0" y="54.7" text-anchor="middle" fill="#9aa8b5" font-size="9">5</text>
-<line x1="43.9" y1="61.4" x2="48.0" y2="64.4" stroke="#9aa8b5" stroke-width="1.5"/><text x="55.2" y="72.7" text-anchor="middle" fill="#9aa8b5" font-size="9">15</text>
-<line x1="30.5" y1="90.0" x2="35.3" y2="91.2" stroke="#9aa8b5" stroke-width="1.5"/><text x="44.1" y="96.4" text-anchor="middle" fill="#9aa8b5" font-size="9">30</text>
-<line x1="28.8" y1="121.4" x2="33.7" y2="120.7" stroke="#9aa8b5" stroke-width="1.5"/><text x="42.7" y="122.4" text-anchor="middle" fill="#9aa8b5" font-size="9">50</text>
-<line x1="152.2" y1="39.7" x2="149.6" y2="44.0" stroke="#9aa8b5" stroke-width="1.5"/><text x="145.0" y="54.7" text-anchor="middle" fill="#9aa8b5" font-size="9">2</text>
-<line x1="176.1" y1="61.4" x2="172.0" y2="64.4" stroke="#9aa8b5" stroke-width="1.5"/><text x="164.8" y="72.7" text-anchor="middle" fill="#9aa8b5" font-size="9">6</text>
-<line x1="189.5" y1="90.0" x2="184.7" y2="91.2" stroke="#9aa8b5" stroke-width="1.5"/><text x="175.9" y="96.4" text-anchor="middle" fill="#9aa8b5" font-size="9">12</text>
-<line x1="191.2" y1="121.4" x2="186.3" y2="120.7" stroke="#9aa8b5" stroke-width="1.5"/><text x="177.3" y="122.4" text-anchor="middle" fill="#9aa8b5" font-size="9">20</text>
-<line id="needle" x1="110" y1="9" x2="110" y2="33" stroke="#fff" stroke-width="5" stroke-linecap="round"/>
-<text id="watts" x="110" y="118" text-anchor="middle" fill="#eef2f5" font-size="34" font-weight="600">–</text>
-<text id="flowA" x="110" y="140" text-anchor="middle" fill="#9aa8b5" font-size="13">–</text>
-<text id="dir" x="110" y="86" text-anchor="middle" fill="#9aa8b5" font-size="12"></text>
-<text id="lo" x="32" y="177" text-anchor="middle" fill="#9aa8b5" font-size="11">◀ out 75 A</text>
-<text id="hi" x="188" y="177" text-anchor="middle" fill="#9aa8b5" font-size="11">in 30 A ▶</text>
-</svg></div>
-<div class="card wide" id="solar"><div class="label">Solar charging, last 5 days</div><svg id="solarChart" viewBox="0 0 300 150" style="width:100%"></svg><div class="label" id="solarNote">Not connected to the solar controller yet</div><button id="solarBtn">Connect to solar controller</button></div>
-<div class="card wide"><div class="label">Voltage</div><div class="value" id="volt">–</div></div>
-<div class="card wide"><div class="label">Temperature</div><div id="temps">–</div></div>
-<div class="card wide"><div class="label">Battery status</div><div id="info">–</div></div>
-</div></div>
-<button id="btn">Connect to battery</button>
+<svg id="dial" class="live" viewBox="0 0 400 338" role="img" aria-label="Power flow and charge level">
+<defs><radialGradient id="glow"><stop offset="0" stop-color="var(--flow)" stop-opacity=".2"/><stop offset="1" stop-color="var(--flow)" stop-opacity="0"/></radialGradient></defs>
+<circle cx="200" cy="188" r="122" fill="url(#glow)"/>
+<path d="M52.8 273A170 170 0 1 1 347.2 273" fill="none" stroke="#12303b" stroke-width="12"/>
+<path id="arcOut" pathLength="100" d="M200 18A170 170 0 0 0 52.8 273" fill="none" stroke="var(--out)" stroke-width="12"/>
+<path id="arcIn" pathLength="100" d="M200 18A170 170 0 0 1 347.2 273" fill="none" stroke="var(--in)" stroke-width="12"/>
+<g id="marks"></g><g id="cells"></g>
+<path d="M200 8V32" stroke="var(--dim)" stroke-width="2"/>
+<path id="needle" d="M200 5V38" stroke="#fff" stroke-width="5"/>
+<text id="dir" x="200" y="147" style="font-size:15px;fill:var(--flow)"></text>
+<text id="watts" x="200" y="207" style="font-size:62px;font-weight:500;fill:var(--ink)">–</text>
+<text id="flowA" x="200" y="234" style="font-size:18px;fill:var(--ink)">–</text>
+<text id="soc" x="200" y="306" style="font-size:46px;font-weight:600;fill:var(--ink)">–</text>
+<text id="ah" x="200" y="328" style="font-size:14px"></text>
+<text x="50" y="298" style="font-size:13px">75 A out</text>
+<text x="350" y="298" style="font-size:13px">30 A in</text>
+</svg>
+<div class="pair live"><div><div class="name">Time until empty</div><div class="read" id="eta">–</div></div><div><div class="name">Voltage</div><div class="read" id="volt">–</div></div></div>
+<div id="solar"><div>Solar, last 5 days</div><div id="solarNote">Not connected to the solar controller yet</div><svg id="solarChart" viewBox="0 0 380 104"></svg></div>
+<div id="facts" class="live"></div>
+<div id="warn"></div>
+</div>
+<div class="buttons"><button id="btn">Connect to battery</button><button id="solarBtn">Connect to solar</button></div>
 </main>
 <script>
 const SERVICE='00002760-08c2-11e1-9073-0e8ac72e1001';
@@ -131,13 +139,13 @@ async function poll(id){
       addSample(m.amps,now);
       show(m);
       $('data').classList.remove('stale');
-      $('status').textContent='Connected · updated '+new Date().toLocaleTimeString();
+      $('status').textContent='Live, '+new Date().toLocaleTimeString();
       // Power readings refresh every second; temperatures change slowly, so every 10 seconds.
       if(Date.now()-lastDetails>=10000){
       const mos=s16(await read(0x39,1),3)/10;
       const t=await read(0x2E,11);
       const sensors=[];for(let i=0;i<Math.min(u16(t,3),10);i++)sensors.push(s16(t,5+i*2)/10);
-      $('temps').textContent=sensors.map((c,i)=>'Sensor '+(i+1)+': '+temp(c)).concat('BMS switch: '+temp(mos)).join(' · ');
+      facts.Battery=sensors.map(temp).join(' / ')||'–';facts.BMS=temp(mos);drawFacts();
       lastDetails=Date.now();
       }
     }catch(e){
@@ -150,33 +158,48 @@ async function poll(id){
 }
 // Straight up is no flow; left is discharging, right is charging.
 function drawDial(amps,volts){
-  const size=Math.abs(amps);
+  const size=Math.abs(amps),flowing=size>0.005;
   const max=amps<0?75:30; // full scale: 75 A out, 30 A in
   // Both sides are stretched at the low end (square-root scale).
-  const part=Math.min(1,size/max);
-  const deg=(amps<0?-1:1)*Math.sqrt(part)*120;
-  const at=(r,d)=>[110+r*Math.sin(d*Math.PI/180),110-r*Math.cos(d*Math.PI/180)].map(n=>n.toFixed(1));
-  const color=amps<0?'#ff9f43':'#35c46a';
-  $('arc').setAttribute('d','M'+at(89,0)+' A89 89 0 0 '+(deg>0?1:0)+' '+at(89,deg));
-  $('arc').setAttribute('stroke',color);
-  $('needle').setAttribute('transform','rotate('+deg.toFixed(1)+' 110 110)');
-  $('watts').textContent=Math.round(size*volts)+' W';
+  const part=Math.sqrt(Math.min(1,size/max));
+  $('arcOut').style.strokeDasharray=(amps<0?part*100:0)+' 300';
+  $('arcIn').style.strokeDasharray=(amps>0?part*100:0)+' 300';
+  $('needle').style.transform='rotate('+((amps<0?-1:1)*part*120).toFixed(1)+'deg)';
+  document.documentElement.style.setProperty('--flow',!flowing?'#82a3ad':amps<0?'#ff8f4a':'#45e6c0');
+  const watts=Math.round(size*volts);
+  $('watts').textContent=watts+' W';$('watts').style.fontSize=watts>999?'52px':'62px';
   $('flowA').textContent=size.toFixed(2)+' A';
-  $('dir').textContent=amps<-0.005?'DISCHARGING':amps>0.005?'CHARGING':'NO FLOW';
-  $('dir').setAttribute('fill',size>0.005?color:'#9aa8b5');
-  $('lo').textContent='◀ out 75 A';
-  $('hi').textContent='in 30 A ▶';
+  $('dir').textContent=!flowing?'No flow':amps<0?'Discharging':'Charging';
 }
+const spot=(r,d)=>[200+r*Math.sin(d*Math.PI/180),188-r*Math.cos(d*Math.PI/180)].map(n=>n.toFixed(1));
+const tick=(r1,r2,d,look)=>'<path d="M'+spot(r1,d)+'L'+spot(r2,d)+'" '+look+'/>';
+// Amp marks: the two sides mirror each other at the same share of full scale.
+$('marks').innerHTML=[[5,2],[15,6],[30,12],[50,20]].map(pair=>pair.map((a,i)=>{
+  const d=(i?1:-1)*Math.sqrt(a/(i?30:75))*120,[x,y]=spot(146,d);
+  return tick(162,156,d,'stroke="var(--dim)" stroke-width="2"')+'<text x="'+x+'" y="'+(+y+4.5)+'" style="font-size:13px">'+a+'</text>';
+}).join('')).join('');
+// Charge ring: 100 marks, one for each percent (1 Ah on this battery).
+function drawCells(soc){
+  let t='';
+  for(let i=0;i<100;i++)t+=tick(112,130,-118.8+i*2.4,'stroke="'+(i>=soc?'#17343f':soc<=20?'var(--out)':'var(--ink)')+'" stroke-width="2.6"');
+  $('cells').innerHTML=t;
+}
+drawCells(0);
+const facts={Battery:'–',BMS:'–',Health:'–',Cycles:'–',Charge:'–',Discharge:'–'};
+const drawFacts=()=>{$('facts').innerHTML=Object.entries(facts).map(([k,v])=>'<div><b>'+v+'</b><span class="name">'+k+'</span></div>').join('')};
+drawFacts();
 function show(m){
-  $('soc').textContent=m.soc+'%';
-  $('ah').textContent=m.ah.toFixed(1)+' Ah remaining';
+  $('soc').textContent=m.soc+'%';drawCells(m.soc);
+  $('ah').textContent=m.ah.toFixed(1)+' Ah left';
   // Wait for a few readings before showing a time.
   const early=history.length<10&&m.amps<-0.2;
   const h=early?null:steadyHours(hoursLeft(m.ah,history),Date.now());
   $('eta').textContent=early?'Calculating…':h===null?(m.amps>0.2?'Charging':'No significant draw'):fmtTime(h);
   $('volt').textContent=m.volts.toFixed(2)+' V';
   drawDial(m.amps,m.volts);
-  $('info').textContent='Health '+m.soh+'% · '+m.cycles+' cycles · Charging '+(m.chargeOn?'on':'off')+' · Discharging '+(m.dischargeOn?'on':'off')+(m.problem?' · ⚠ BMS is reporting a warning, check the official app':'');
+  facts.Health=m.soh+'%';facts.Cycles=m.cycles;facts['Charge']=m.chargeOn?'On':'Off';facts['Discharge']=m.dischargeOn?'On':'Off';
+  drawFacts();
+  $('warn').textContent=m.problem?'The battery is reporting a warning. Check the BUKNUWO app.':'';
 }
 
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -351,17 +374,17 @@ function decode(raw){
 const ah=d=>d?d.wh/(d.volts||13.3):0;
 function draw(days,when){
   const max=Math.max(100,...days.map(d=>d?d.wh:0)),names=['Today','Yesterday','2 days ago','3 days ago','4 days ago'];
-  let s='';
+  let s='<defs><pattern id="slats" width="8" height="5" patternUnits="userSpaceOnUse" y="1"><rect width="8" height="3.4" fill="var(--sun)"/></pattern></defs>';
   for(let i=0;i<5;i++){
-    const d=days[4-i],x=6+i*60,h=d?d.wh/max*105:0;
-    s+='<rect x="'+x+'" y="'+(130-h)+'" width="48" height="'+h+'" rx="3" fill="#35c46a"/>'+
-      '<text x="'+(x+24)+'" y="'+(124-h)+'" text-anchor="middle" fill="#eef2f5" font-size="11">'+(d?d.wh+' Wh':'–')+'</text>'+
-      '<text x="'+(x+24)+'" y="145" text-anchor="middle" fill="#9aa8b5" font-size="10">'+names[4-i]+'</text>';
+    const d=days[4-i],x=i*78,h=d?d.wh/max*65:0,mid=x+34;
+    s+='<rect x="'+x+'" y="82" width="68" height="1.5" fill="#2b5665"/><rect x="'+x+'" y="'+(81-h)+'" width="68" height="'+h+'" fill="url(#slats)"/>'+
+      '<text x="'+mid+'" y="'+(75-h)+'" text-anchor="middle" fill="var(--ink)" font-size="13">'+(d?d.wh+' Wh':'–')+'</text>'+
+      '<text x="'+mid+'" y="99" text-anchor="middle" fill="var(--dim)" font-size="12">'+names[4-i]+'</text>';
   }
-  $('solarChart').innerHTML=s+'<line x1="0" y1="130" x2="300" y2="130" stroke="#2c3844"/>';
+  $('solarChart').innerHTML=s;
   const t=new Date(when),old=t.toDateString()!==new Date().toDateString();
   $('solarChart').style.opacity=old?.4:1;
-  $('solarNote').textContent='Total '+days.reduce((a,d)=>a+(d?d.wh:0),0)+' Wh (about '+days.reduce((a,d)=>a+ah(d),0).toFixed(1)+' Ah) · read '+(old?t.toLocaleDateString()+' ':'')+t.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
+  $('solarNote').textContent=days.reduce((a,d)=>a+(d?d.wh:0),0)+' Wh (about '+days.reduce((a,d)=>a+ah(d),0).toFixed(1)+' Ah), read '+(old?t.toLocaleDateString()+' ':'')+t.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
 }
 const load=k=>{try{return localStorage.getItem(k)}catch(e){return null}};
 const save=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
@@ -375,7 +398,7 @@ async function update(dev,timed){
     await hear(dev);
     const days=await fetchDays(dev),when=Date.now();
     known=remembered=dev;save('solar',dev.id);save('solarDays',JSON.stringify({days,when}));
-    draw(days,when);$('solarBtn').textContent='Refresh solar history';
+    draw(days,when);$('solarBtn').textContent='Refresh solar';
   }catch(e){
     // A timed refresh that fails keeps the last graph and tries again later.
     if(timed)$('solarNote').textContent=before;
