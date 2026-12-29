@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Solar history test</title>
+<style>
+body{margin:0;padding:16px;background:#101418;color:#eef2f5;font-family:system-ui,sans-serif}
+main{max-width:480px;margin:auto}h1{font-size:20px}
+button{width:100%;padding:14px;font-size:17px;border:0;border-radius:10px;background:#2f7df6;color:#fff;margin-top:10px}
+#status{color:#9aa8b5;margin:10px 0}
+.card{background:#1b232b;border-radius:12px;padding:12px}
+pre{white-space:pre-wrap;word-break:break-all;font-size:11px;color:#9aa8b5}
+</style></head><body><main>
+<h1>Solar history test</h1>
+<div id="status">Close VictronConnect first, then tap Connect.</div>
+<div class="card">Solar yield, last 5 days<svg id="chart" viewBox="0 0 300 180" style="width:100%"></svg></div>
+<button id="btn">Connect to solar controller</button>
+<button id="copy">Copy test log</button>
+<pre id="log"></pre>
+</main>
+<script>
+// Read-only: this page only lists devices, subscribes and reads values. It never sends a "set value" request.
+const SERVICES=['306b0001-b081-4037-83dc-e59fcc3cdfd0','306b0001-b081-4037-83dc-e59fcc3cdfd1'];
+const LIST_DEVICES=1,SUBSCRIBE=3,GET_VALUES=5;       // requests
+const DEVICE_LIST=2,VALUE=8,VALUE_ERROR=9;           // replies
+const TODAY=0x1050;                                  // 0x1051 is yesterday, and so on
+const $=id=>document.getElementById(id);
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const hex=b=>[...b].map(x=>x.toString(16).padStart(2,'0')).join('');
+const log=t=>{$('log').textContent+=t+'\n'};
+let chars={},rx=[],messages=[],att=20;
+
+// Decodes the CBOR format the controller replies in.
+function cbor(buf){
+  let p=0;
+  function item(){
+    if(p>=buf.length)throw new Error('short reply');
+    const b=buf[p++],major=b>>5,info=b&31;
+    if(major===7){
+      if(info===24)p+=1;else if(info===25)p+=2;else if(info===26)p+=4;else if(info===27)p+=8;
+      return info===21?true:info===20?false:null;
+    }
+    if(info===31){const list=[];while(p<buf.length&&buf[p]!==255)list.push(item());p++;return list}
+    let n=info;
+    if(info>=24){n=0;for(let i=0;i<(1<<(info-24));i++)n=n*256+buf[p++]}
+    if(major===0)return n;
+    if(major===1)return -1-n;
+    if(major===2||major===3){const s=buf.slice(p,p+n);p+=n;return s}
+    if(major===4){const a=[];for(let i=0;i<n;i++)a.push(item());return a}
+    if(major===5){for(let i=0;i<n*2;i++)item();return {}}
+    return item();
+  }
+  const out=[];while(p<buf.length)out.push(item());return out;
+}
+const num=n=>n<24?[n]:n<256?[24,n]:[25,n>>8,n&255];
+
+function onChunk(chunk){
+  log('< '+hex(chunk));
+  try{
+    const items=cbor(chunk);
+    for(let i=0;i<items.length;){
+      const n=items[i]===DEVICE_LIST?1:items[i]===13?2:3;
+      messages.push(items.slice(i,i+1+n));i+=1+n;
+    }
+  }catch(e){log('Could not decode: '+e.message)}
+}
+const bytes=v=>new Uint8Array(v.buffer.slice(v.byteOffset,v.byteOffset+v.byteLength));
+async function write(c,data){
+  const b=new Uint8Array(data);
+  if(c.properties.writeWithoutResponse)await c.writeValueWithoutResponse(b);
+  else await c.writeValueWithResponse(b);
+}
+async function send(payload){
+  log('> '+hex(payload));
+  for(let i=0;i<payload.length;i+=att){
+    const last=i+att>=payload.length;
+    await write(last?chars.last:chars.data,payload.slice(i,i+att));
+  }
+}
+async function waitFor(find,ms){
+  const end=Date.now()+ms;
+  while(Date.now()<end){const m=messages.find(find);if(m)return m;await sleep(50)}
+  return null;
+}
+async function readRegister(id,reg){
+  await send([GET_VALUES,...num(id),0x81,...num(reg)]);
+  const m=await waitFor(m=>(m[0]===VALUE||m[0]===VALUE_ERROR)&&m[1]===id&&m[2]===reg,4000);
+  return m&&m[0]===VALUE?m[3]:null;
+}
+
+async function connect(){
+  $('log').textContent='';rx=[];messages=[];
+  let device;
+  try{
+    if(!navigator.bluetooth)throw new Error('Open this page in Chrome on your phone');
+    device=await navigator.bluetooth.requestDevice({filters:[{namePrefix:'SmartSolar'}],optionalServices:SERVICES});
+    $('status').textContent='Connecting… if Android asks for a PIN, enter your Victron PIN there.';
+    const server=await device.gatt.connect();
+    let service;
+    for(const u of SERVICES){try{service=await server.getPrimaryService(u);break}catch(e){log('service '+u.slice(-4)+': '+e.name)}}
+    if(!service)throw new Error('Controller history service not found');
+    const uuid=n=>(parseInt(service.uuid.slice(0,8),16)+n).toString(16).padStart(8,'0')+service.uuid.slice(8);
+    chars={ctrl:await service.getCharacteristic(uuid(1)),last:await service.getCharacteristic(uuid(2)),data:await service.getCharacteristic(uuid(3))};
+    chars.ctrl.oncharacteristicvaluechanged=e=>log('< ctrl '+hex(bytes(e.target.value)));
+    chars.data.oncharacteristicvaluechanged=e=>rx.push(...bytes(e.target.value));
+    chars.last.oncharacteristicvaluechanged=e=>{rx.push(...bytes(e.target.value));const c=new Uint8Array(rx);rx=[];onChunk(c)};
+    for(const c of [chars.ctrl,chars.last,chars.data])await c.startNotifications();
+    const info=bytes(await chars.ctrl.readValue());
+    log('ctrl info '+hex(info));
+    att=info.length>=7?Math.max(20,info[5]|info[6]<<8):20;
+    await write(chars.ctrl,[0xFA,0x80,0xFF]);        // hello
+    await write(chars.ctrl,[0xF9,0x80]);             // allow the controller to send replies
+    await send([LIST_DEVICES]);
+    const list=await waitFor(m=>m[0]===DEVICE_LIST,4000);
+    let ids=[];
+    if(list&&Array.isArray(list[1])){
+      const pairs=[];
+      for(let i=0;i+1<list[1].length;i+=2)pairs.push([list[1][i],list[1][i+1]]);
+      ids=pairs.sort((a,b)=>(b[1]===1)-(a[1]===1)).map(x=>x[0]);
+    }
+    if(!ids.length)ids=[3,0];
+    $('status').textContent='Reading history…';
+    for(const id of ids){
+      await send([SUBSCRIBE,...num(id)]);
+      const today=await readRegister(id,TODAY);
+      if(!today)continue;
+      const days=[today];
+      for(let d=1;d<5;d++)days.push(await readRegister(id,TODAY+d));
+      draw(days.map(decode));
+      $('status').textContent='Done. Compare with the History tab in VictronConnect.';
+      return;
+    }
+    throw new Error('The controller did not send its history');
+  }catch(e){
+    log('Error: '+e.name+' '+e.message);
+    $('status').textContent=e.message+'. Tap "Copy test log" and paste it in the chat.';
+  }finally{if(device&&device.gatt.connected)device.gatt.disconnect()}
+}
+
+// Daily record: yield is bytes 1-4 (units of 10 Wh), peak power is bytes 24-27 (W).
+function decode(raw){
+  if(!raw||raw.length<34||raw[0]===255)return null;
+  const v=new DataView(raw.buffer,raw.byteOffset,raw.byteLength);
+  const y=v.getUint32(1,true),p=v.getUint32(24,true);
+  return {wh:y===0xFFFFFFFF?0:y*10,peak:p===0xFFFFFFFF?0:p};
+}
+function draw(days){
+  const max=Math.max(100,...days.map(d=>d?d.wh:0));
+  const names=['Today','Yesterday','2 days','3 days','4 days'];
+  let s='';
+  for(let i=0;i<5;i++){
+    const d=days[4-i],x=10+i*58,h=d?d.wh/max*120:0;
+    s+=`<rect x="${x}" y="${150-h}" width="46" height="${h}" rx="3" fill="#35c46a"/>
+    <text x="${x+23}" y="${144-h}" text-anchor="middle" fill="#eef2f5" font-size="11">${d?d.wh+' Wh':'–'}</text>
+    <text x="${x+23}" y="166" text-anchor="middle" fill="#9aa8b5" font-size="10">${names[4-i]}</text>`;
+  }
+  s+='<line x1="5" y1="150" x2="295" y2="150" stroke="#2c3844"/>';
+  $('chart').innerHTML=s;
+  log('days '+JSON.stringify(days));
+}
+$('btn').onclick=connect;
+$('copy').onclick=()=>navigator.clipboard.writeText($('log').textContent).then(()=>$('status').textContent='Log copied. Paste it in the chat.');
+</script></body></html>
