@@ -344,8 +344,11 @@ function decode(raw){
   if(!raw||raw.length<34||raw[0]===255)return null;
   const v=new DataView(raw.buffer,raw.byteOffset,raw.byteLength);
   const y=v.getUint32(1,true),p=v.getUint32(24,true);
-  return {wh:y===0xFFFFFFFF?0:y*10,peak:p===0xFFFFFFFF?0:p};
+  const hi=v.getUint16(9,true),lo=v.getUint16(11,true); // battery high and low that day, in 0.01 V
+  return {wh:y===0xFFFFFFFF?0:y*10,peak:p===0xFFFFFFFF?0:p,volts:hi===0xFFFF||lo===0xFFFF?0:(hi+lo)/200};
 }
+// The controller only stores Wh, so Ah is an estimate: Wh divided by that day's middle battery voltage.
+const ah=d=>d?d.wh/(d.volts||13.3):0;
 function draw(days,when){
   const max=Math.max(100,...days.map(d=>d?d.wh:0)),names=['Today','Yesterday','2 days ago','3 days ago','4 days ago'];
   let s='';
@@ -358,7 +361,7 @@ function draw(days,when){
   $('solarChart').innerHTML=s+'<line x1="0" y1="130" x2="300" y2="130" stroke="#2c3844"/>';
   const t=new Date(when),old=t.toDateString()!==new Date().toDateString();
   $('solarChart').style.opacity=old?.4:1;
-  $('solarNote').textContent='Total '+days.reduce((a,d)=>a+(d?d.wh:0),0)+' Wh · read '+(old?t.toLocaleDateString()+' ':'')+t.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
+  $('solarNote').textContent='Total '+days.reduce((a,d)=>a+(d?d.wh:0),0)+' Wh (about '+days.reduce((a,d)=>a+ah(d),0).toFixed(1)+' Ah) · read '+(old?t.toLocaleDateString()+' ':'')+t.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
 }
 const load=k=>{try{return localStorage.getItem(k)}catch(e){return null}};
 const save=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
