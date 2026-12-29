@@ -362,16 +362,22 @@ function draw(days,when){
 }
 const load=k=>{try{return localStorage.getItem(k)}catch(e){return null}};
 const save=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
-let known=null,busy=false;
-async function update(dev){
+let known=null,busy=false,remembered=null,lastTry=0;
+const EVERY=10*60*1000;
+async function update(dev,timed){
   if(busy)return;
-  busy=true;$('solarNote').textContent='Reading solar history…';
+  const before=$('solarNote').textContent;
+  busy=true;lastTry=Date.now();$('solarNote').textContent='Reading solar history…';
   try{
     await hear(dev);
     const days=await fetchDays(dev),when=Date.now();
-    known=dev;save('solar',dev.id);save('solarDays',JSON.stringify({days,when}));
+    known=remembered=dev;save('solar',dev.id);save('solarDays',JSON.stringify({days,when}));
     draw(days,when);$('solarBtn').textContent='Refresh solar history';
-  }catch(e){known=null;$('solarNote').textContent='Could not read the solar controller. Close VictronConnect, get closer and tap the button.'}
+  }catch(e){
+    // A timed refresh that fails keeps the last graph and tries again later.
+    if(timed)$('solarNote').textContent=before;
+    else{known=null;$('solarNote').textContent='Could not read the solar controller. Close VictronConnect, get closer and tap the button.'}
+  }
   busy=false;
 }
 async function tap(){
@@ -386,9 +392,11 @@ async function auto(){
   try{
     const dev=(await navigator.bluetooth.getDevices()).find(d=>d.id===load('solar'));
     for(let i=0;i<30&&!(device&&device.gatt.connected);i++)await sleep(500);
-    if(dev)update(dev);
+    if(dev){remembered=dev;update(dev)}
   }catch(e){}
 }
+// While the app is on screen, read the history again every 10 minutes.
+setInterval(()=>{if(remembered&&!document.hidden&&Date.now()-lastTry>=EVERY)update(remembered,true)},30000);
 return {tap,auto};
 })();
 $('solarBtn').onclick=solar.tap;
